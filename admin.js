@@ -35,6 +35,49 @@ async function loadDashboardData(){
 }
 
 let studentProfiles=[];
+
+let profileReports=[];
+async function loadProfileReports(){
+ const box=document.getElementById('reportCases'),message=document.getElementById('reportsMessage'),button=document.getElementById('refreshReportsButton');
+ button.disabled=true;message.textContent='Loading confidential reports…';message.className='message';
+ const {data,error}=await db.from('profile_reports').select('id,reported_user_id,reporter_id,reason,details,status,admin_notes,created_at,reviewed_at').order('created_at',{ascending:false}).limit(200);
+ button.disabled=false;
+ if(error){message.textContent='Could not load reports: '+error.message;message.className='message error';box.innerHTML='';return;}
+ profileReports=data||[];
+ const ids=[...new Set(profileReports.flatMap(r=>[r.reported_user_id,r.reporter_id]))];
+ let profiles=[];
+ if(ids.length){const p=await db.from('profiles').select('id,display_name,is_suspended,suspension_reason').in('id',ids);if(!p.error)profiles=p.data||[];}
+ const map=new Map(profiles.map(p=>[p.id,p]));
+ const counts=new Map();profileReports.forEach(r=>counts.set(r.reported_user_id,(counts.get(r.reported_user_id)||0)+1));
+ message.textContent=profileReports.length+' reports found. Open and reviewing cases are shown first.';message.className='message success';
+ box.innerHTML=profileReports.length?profileReports.map(r=>{
+  const target=map.get(r.reported_user_id)||{},reporter=map.get(r.reporter_id)||{};
+  const suspended=!!target.is_suspended;
+  return '<article class="report-case"><div class="report-case-top"><div><strong>'+escapeHtml(target.display_name||'Marketplace member')+'</strong><span class="report-count">'+(counts.get(r.reported_user_id)||1)+' report(s) against this profile</span></div><span class="report-status status-'+escapeHtml(r.status)+'">'+escapeHtml(r.status)+'</span></div><p><b>Reason:</b> '+escapeHtml(r.reason)+'</p><p><b>Details:</b> '+escapeHtml(r.details)+'</p><small>Reported by '+escapeHtml(reporter.display_name||'Member')+' · '+new Date(r.created_at).toLocaleString('en-KE')+'</small>'+(r.admin_notes?'<p><b>Admin review notes:</b> '+escapeHtml(r.admin_notes)+'</p>':'')+'<div class="report-actions"><label>Review notes<textarea data-notes-for="'+r.id+'" maxlength="1500" rows="2" placeholder="Record what was checked and the decision…">'+escapeHtml(r.admin_notes||'')+'</textarea></label><div class="report-action-buttons"><button class="button button-outline" type="button" data-report-status="reviewing" data-report-id="'+r.id+'">Open review</button><button class="button button-primary" type="button" data-report-status="resolved" data-report-id="'+r.id+'">Resolve</button><button class="button button-outline" type="button" data-report-status="dismissed" data-report-id="'+r.id+'">Dismiss</button><button class="button '+(suspended?'button-restore':'button-remove')+'" type="button" data-suspend-user="'+r.reported_user_id+'" data-suspended="'+suspended+'">'+(suspended?'Reinstate account':'Suspend account')+'</button></div></div></article>';
+ }).join(''):'<p class="message">No profile reports have been submitted.</p>';
+}
+async function updateReportStatus(id,status){
+ const notes=document.querySelector('[data-notes-for="'+id+'"]')?.value.trim()||null;
+ const result=await db.from('profile_reports').update({status,admin_notes:notes,reviewed_at:new Date().toISOString(),reviewed_by:(await db.auth.getUser()).data.user.id}).eq('id',id);
+ if(result.error){alert('Could not update review: '+result.error.message);return;}
+ await loadProfileReports();
+}
+async function toggleProfileSuspension(id,isSuspended){
+ const reason=isSuspended?null:(prompt('Reason for suspending this account (visible to admins only):')||'');
+ if(!isSuspended&&!reason.trim())return;
+ const user=(await db.auth.getUser()).data.user;
+ const result=await db.from('profiles').update({is_suspended:!isSuspended,suspension_reason:reason,suspended_at:isSuspended?null:new Date().toISOString(),suspended_by:isSuspended?null:user.id}).eq('id',id);
+ if(result.error){alert('Could not change account status: '+result.error.message);return;}
+ await loadProfileReports();
+}
+document.getElementById('refreshReportsButton').addEventListener('click',loadProfileReports);
+document.getElementById('reportCases').addEventListener('click',event=>{
+ const status=event.target.closest('[data-report-status]');
+ if(status){status.disabled=true;updateReportStatus(status.dataset.reportId,status.dataset.reportStatus);return;}
+ const suspend=event.target.closest('[data-suspend-user]');
+ if(suspend){suspend.disabled=true;toggleProfileSuspension(suspend.dataset.suspendUser,suspend.dataset.suspended==='true');}
+});
+
 async function loadStudents(){
  const button=document.getElementById('loadStudentsButton'),message=document.getElementById('studentMessage'),rows=document.getElementById('studentRows');
  button.disabled=true;message.textContent='Loading student profiles…';message.className='message';
@@ -59,7 +102,7 @@ async function viewStudentActivity(id){
 document.getElementById('loadStudentsButton').addEventListener('click',loadStudents);
 document.getElementById('studentSearch').addEventListener('input',renderStudents);
 document.getElementById('studentRows').addEventListener('click',event=>{const button=event.target.closest('[data-student-id]');if(button)viewStudentActivity(button.dataset.studentId);});
-async function handleSession(session){if(!session?.user){showLogin();return;}try{await verifyAdmin(session.user);showDashboard(session.user);await loadDashboardData();}catch(e){await db.auth.signOut();showLogin(e.message,true);}}
+async function handleSession(session){if(!session?.user){showLogin();return;}try{await verifyAdmin(session.user);showDashboard(session.user);await loadDashboardData();await loadProfileReports();}catch(e){await db.auth.signOut();showLogin(e.message,true);}}
 loginForm.addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('loginSubmit'),f=new FormData(loginForm);b.disabled=true;b.textContent='Verifying…';loginMessage.textContent='';const {data,error}=await db.auth.signInWithPassword({email:String(f.get('email')).trim(),password:String(f.get('password'))});b.disabled=false;b.textContent='Sign in securely';if(error){showLogin(error.message,true);return;}await handleSession(data.session);});
 logoutButton.addEventListener('click',async()=>{await db.auth.signOut();showLogin('You have signed out.');});
 document.getElementById('refreshButton').addEventListener('click',loadDashboardData);
