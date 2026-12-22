@@ -17,8 +17,8 @@ async function moderateListing(id,currentStatus,title){
  const result=await db.from('products').update({status:nextStatus}).eq('id',id).select('id').maybeSingle();
  if(result.error){listingMessage.textContent='Could not '+action+' listing: '+result.error.message;listingMessage.className='message error';return;}
  if(!result.data){listingMessage.textContent='No listing was changed. Check the CEO update policy.';listingMessage.className='message error';return;}
- listingMessage.textContent='Listing '+(nextStatus==='removed'?'removed from the marketplace.':'restored to active listings.');listingMessage.className='message success';
- await loadDashboardData();
+ listingMessage.textContent='Listing '+(nextStatus==='removed'?'removed from the marketplace.':'restored to active listings.');listingMessage.className='message success';await logAdminAction(nextStatus==='removed'?'listing_removed':'listing_restored','product',id,(nextStatus==='removed'?'Removed ':'Restored ')+title);
+ await loadDashboardData();await loadControlCentre();
 }
 async function loadDashboardData(){
  const refresh=document.getElementById('refreshButton');refresh.disabled=true;listingMessage.textContent='Loading marketplace figures…';listingMessage.className='message';
@@ -55,12 +55,35 @@ async function decideSuspensionAppeal(id,userId,status){
  const user=(await db.auth.getUser()).data.user;
  const result=await db.from('suspension_appeals').update({status,admin_response:response||null,reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq('id',id);
  if(result.error){alert('Could not save appeal decision: '+result.error.message);return;}
- await loadSuspensionAppeals();
+ await loadSuspensionAppeals();await loadControlCentre();
 }
 document.getElementById('refreshAppealsButton').addEventListener('click',loadSuspensionAppeals);
 document.getElementById('appealCases').addEventListener('click',event=>{const b=event.target.closest('[data-appeal-action]');if(!b)return;b.disabled=true;decideSuspensionAppeal(b.dataset.appealId,b.dataset.userId,b.dataset.appealAction);});
 
 let studentProfiles=[];
+let controlDataCache={};
+async function logAdminAction(action,targetType,targetId,summary,metadata={}){try{const {data}=await db.auth.getUser();if(!data.user)return;const out=await db.from('admin_activity_logs').insert({actor_id:data.user.id,action,target_type:targetType,target_id:targetId||null,summary,metadata});if(out.error)console.warn('Admin action log unavailable:',out.error.message);}catch(e){console.warn('Admin action log unavailable:',e.message);}}
+async function loadControlCentre(){
+ const msg=document.getElementById('controlMessage'),refresh=document.getElementById('refreshControlButton');refresh.disabled=true;msg.textContent='Refreshing operational indicators…';msg.className='message';
+ const [profiles,reports,appeals,sales,logs]=await Promise.all([
+  db.from('profiles').select('id,is_suspended',{count:'exact'}).eq('is_suspended',true),
+  db.from('profile_reports').select('id,status',{count:'exact'}),
+  db.from('suspension_appeals').select('id,status',{count:'exact'}),
+  db.from('products').select('id,title,price,seller_id,created_at').eq('status','sold').order('created_at',{ascending:false}).limit(12),
+  db.from('admin_activity_logs').select('id,action,target_type,target_id,summary,created_at').order('created_at',{ascending:false}).limit(12)
+ ]);
+ refresh.disabled=false;
+ const failures=[profiles,reports,appeals,sales,logs].filter(x=>x.error);
+ if(profiles.error)metric('suspendedCount',null);else metric('suspendedCount',profiles.count??profiles.data?.length??0);
+ if(reports.error)metric('openReportCount',null);else metric('openReportCount',(reports.data||[]).filter(x=>['open','reviewing','pending'].includes(String(x.status).toLowerCase())).length);
+ if(appeals.error)metric('pendingAppealCount',null);else metric('pendingAppealCount',(appeals.data||[]).filter(x=>['pending','reviewing'].includes(x.status)).length);
+ const sold=sales.data||[];if(sales.error)document.getElementById('soldValue').textContent='—';else document.getElementById('soldValue').textContent=money(sold.reduce((sum,x)=>sum+Number(x.price||0),0));
+ const ids=[...new Set(sold.map(x=>x.seller_id).filter(Boolean))];let sellerMap=new Map();if(ids.length){const p=await db.from('profiles').select('id,display_name').in('id',ids);if(!p.error)sellerMap=new Map((p.data||[]).map(x=>[x.id,x.display_name]));}
+ document.getElementById('salesActivityRows').innerHTML=sales.error?'<tr><td colspan="4">Could not load sales activity: '+escapeHtml(sales.error.message)+'</td></tr>':sold.map(x=>'<tr><td>'+escapeHtml(x.title)+'</td><td>'+escapeHtml(sellerMap.get(x.seller_id)||String(x.seller_id||'').slice(0,8))+'</td><td>'+money(x.price)+'</td><td>'+ (x.created_at?new Date(x.created_at).toLocaleDateString('en-KE'):'—')+'</td></tr>').join('')||'<tr><td colspan="4">No listings marked sold yet.</td></tr>';
+ document.getElementById('adminActivityRows').innerHTML=logs.error?'<p class="message">Activity log not available yet. Run the admin activity SQL setup.</p>':(logs.data||[]).map(x=>'<article class="activity-entry"><strong>'+escapeHtml(x.summary)+'</strong><span>'+escapeHtml(x.action.replace(/_/g,' '))+' · '+new Date(x.created_at).toLocaleString('en-KE')+'</span></article>').join('')||'<p class="message">No admin actions recorded yet.</p>';
+ msg.textContent=failures.length?('Some indicators could not load: '+failures.map(x=>x.error.message).join(' · ')):'Control centre refreshed successfully.';msg.className='message '+(failures.length?'error':'success');
+}
+document.getElementById('refreshControlButton').addEventListener('click',loadControlCentre);
 
 let profileReports=[];
 async function loadProfileReports(){
@@ -86,7 +109,7 @@ async function updateReportStatus(id,status){
  const notes=document.querySelector('[data-notes-for="'+id+'"]')?.value.trim()||null;
  const result=await db.from('profile_reports').update({status,admin_notes:notes,reviewed_at:new Date().toISOString(),reviewed_by:(await db.auth.getUser()).data.user.id}).eq('id',id);
  if(result.error){alert('Could not update review: '+result.error.message);return;}
- await loadProfileReports();
+ await logAdminAction('profile_report_'+status,'profile_report',id,'Updated profile report to '+status,{notes:notes||''});await loadProfileReports();await loadControlCentre();
 }
 async function toggleProfileSuspension(id,isSuspended){
  const reason=isSuspended?null:(prompt('Reason for suspending this account (visible to admins only):')||'');
@@ -94,7 +117,7 @@ async function toggleProfileSuspension(id,isSuspended){
  const user=(await db.auth.getUser()).data.user;
  const result=await db.rpc('admin_set_profile_suspension',{target_user_id:id,should_suspend:!isSuspended,reason:isSuspended?null:reason});
  if(result.error){alert('Could not change account status: '+result.error.message);return;}
- await loadProfileReports();
+ await logAdminAction(isSuspended?'account_reinstated':'account_suspended','profile',id,isSuspended?'Reinstated marketplace account':'Suspended marketplace account',{reason:reason||''});await loadProfileReports();await loadStudents();await loadControlCentre();
 }
 document.getElementById('refreshReportsButton').addEventListener('click',loadProfileReports);
 document.getElementById('reportCases').addEventListener('click',event=>{
@@ -107,7 +130,7 @@ document.getElementById('reportCases').addEventListener('click',event=>{
 async function loadStudents(){
  const button=document.getElementById('loadStudentsButton'),message=document.getElementById('studentMessage'),rows=document.getElementById('studentRows');
  button.disabled=true;message.textContent='Loading student profiles…';message.className='message';
- const {data,error}=await db.from('profiles').select('id,display_name,created_at').order('created_at',{ascending:false}).limit(500);
+ const {data,error}=await db.from('profiles').select('id,display_name,created_at,is_suspended').order('created_at',{ascending:false}).limit(500);
  button.disabled=false;
  if(error){message.textContent='Could not load student profiles: '+error.message;message.className='message error';return;}
  studentProfiles=data||[];renderStudents();
@@ -116,7 +139,7 @@ async function loadStudents(){
 function renderStudents(){
  const term=document.getElementById('studentSearch').value.trim().toLowerCase();
  const matches=studentProfiles.filter(p=>String(p.display_name||'').toLowerCase().includes(term)||String(p.id||'').toLowerCase().includes(term));
- document.getElementById('studentRows').innerHTML=matches.map(p=>'<tr><td><strong>'+escapeHtml(p.display_name||'Unnamed student')+'</strong><small class="student-id">'+escapeHtml(p.id)+'</small></td><td>'+ (p.created_at?new Date(p.created_at).toLocaleDateString('en-KE'):'—')+'</td><td><button class="button button-outline button-small" type="button" data-student-id="'+escapeHtml(p.id)+'">View activity</button></td></tr>').join('')||'<tr><td colspan="3">No matching students found.</td></tr>';
+ document.getElementById('studentRows').innerHTML=matches.map(p=>'<tr><td><strong>'+escapeHtml(p.display_name||'Unnamed student')+'</strong><small class="student-id">'+escapeHtml(p.id)+'</small></td><td>'+ (p.created_at?new Date(p.created_at).toLocaleDateString('en-KE'):'—')+'</td><td><span class="status-pill '+(p.is_suspended?'status-removed':'status-active')+'">'+(p.is_suspended?'Suspended':'Active')+'</span></td><td><button class="button button-outline button-small" type="button" data-student-id="'+escapeHtml(p.id)+'">View activity</button></td></tr>').join('')||'<tr><td colspan="4">No matching students found.</td></tr>';
 }
 async function viewStudentActivity(id){
  const panel=document.getElementById('studentActivity');panel.classList.remove('hidden');panel.textContent='Loading student activity…';
@@ -128,7 +151,7 @@ async function viewStudentActivity(id){
 document.getElementById('loadStudentsButton').addEventListener('click',loadStudents);
 document.getElementById('studentSearch').addEventListener('input',renderStudents);
 document.getElementById('studentRows').addEventListener('click',event=>{const button=event.target.closest('[data-student-id]');if(button)viewStudentActivity(button.dataset.studentId);});
-async function handleSession(session){if(!session?.user){showLogin();return;}try{await verifyAdmin(session.user);showDashboard(session.user);await loadDashboardData();await loadProfileReports();await loadSuspensionAppeals();}catch(e){await db.auth.signOut();showLogin(e.message,true);}}
+async function handleSession(session){if(!session?.user){showLogin();return;}try{await verifyAdmin(session.user);showDashboard(session.user);await loadDashboardData();await loadProfileReports();await loadSuspensionAppeals();await loadStudents();await loadControlCentre();}catch(e){await db.auth.signOut();showLogin(e.message,true);}}
 loginForm.addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('loginSubmit'),f=new FormData(loginForm);b.disabled=true;b.textContent='Verifying…';loginMessage.textContent='';const {data,error}=await db.auth.signInWithPassword({email:String(f.get('email')).trim(),password:String(f.get('password'))});b.disabled=false;b.textContent='Sign in securely';if(error){showLogin(error.message,true);return;}await handleSession(data.session);});
 logoutButton.addEventListener('click',async()=>{await db.auth.signOut();showLogin('You have signed out.');});
 document.getElementById('refreshButton').addEventListener('click',loadDashboardData);
