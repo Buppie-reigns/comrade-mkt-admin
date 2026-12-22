@@ -65,21 +65,26 @@ let controlDataCache={};
 async function logAdminAction(action,targetType,targetId,summary,metadata={}){try{const {data}=await db.auth.getUser();if(!data.user)return;const out=await db.from('admin_activity_logs').insert({actor_id:data.user.id,action,target_type:targetType,target_id:targetId||null,summary,metadata});if(out.error)console.warn('Admin action log unavailable:',out.error.message);}catch(e){console.warn('Admin action log unavailable:',e.message);}}
 async function loadControlCentre(){
  const msg=document.getElementById('controlMessage'),refresh=document.getElementById('refreshControlButton');refresh.disabled=true;msg.textContent='Refreshing operational indicators…';msg.className='message';
- const [profiles,reports,appeals,sales,logs]=await Promise.all([
+ const [profiles,reports,appeals,transactions,logs]=await Promise.all([
   db.from('profiles').select('id,is_suspended',{count:'exact'}).eq('is_suspended',true),
   db.from('profile_reports').select('id,status',{count:'exact'}),
   db.from('suspension_appeals').select('id,status',{count:'exact'}),
-  db.from('products').select('id,title,price,seller_id,created_at').eq('status','sold').order('created_at',{ascending:false}).limit(12),
+  db.from('marketplace_transactions').select('id,product_id,buyer_id,seller_id,status,created_at').order('created_at',{ascending:false}).limit(100),
   db.from('admin_activity_logs').select('id,action,target_type,target_id,summary,created_at').order('created_at',{ascending:false}).limit(12)
  ]);
  refresh.disabled=false;
- const failures=[profiles,reports,appeals,sales,logs].filter(x=>x.error);
+ const failures=[profiles,reports,appeals,transactions,logs].filter(x=>x.error);
  if(profiles.error)metric('suspendedCount',null);else metric('suspendedCount',profiles.count??profiles.data?.length??0);
  if(reports.error)metric('openReportCount',null);else metric('openReportCount',(reports.data||[]).filter(x=>['open','reviewing','pending'].includes(String(x.status).toLowerCase())).length);
  if(appeals.error)metric('pendingAppealCount',null);else metric('pendingAppealCount',(appeals.data||[]).filter(x=>['pending','reviewing'].includes(x.status)).length);
- const sold=sales.data||[];if(sales.error)document.getElementById('soldValue').textContent='—';else document.getElementById('soldValue').textContent=money(sold.reduce((sum,x)=>sum+Number(x.price||0),0));
- const ids=[...new Set(sold.map(x=>x.seller_id).filter(Boolean))];let sellerMap=new Map();if(ids.length){const p=await db.from('profiles').select('id,display_name').in('id',ids);if(!p.error)sellerMap=new Map((p.data||[]).map(x=>[x.id,x.display_name]));}
- document.getElementById('salesActivityRows').innerHTML=sales.error?'<tr><td colspan="4">Could not load sales activity: '+escapeHtml(sales.error.message)+'</td></tr>':sold.map(x=>'<tr><td>'+escapeHtml(x.title)+'</td><td>'+escapeHtml(sellerMap.get(x.seller_id)||String(x.seller_id||'').slice(0,8))+'</td><td>'+money(x.price)+'</td><td>'+ (x.created_at?new Date(x.created_at).toLocaleDateString('en-KE'):'—')+'</td></tr>').join('')||'<tr><td colspan="4">No listings marked sold yet.</td></tr>';
+ const tx=transactions.data||[];if(transactions.error)metric('completedTransactionCount',null);else metric('completedTransactionCount',tx.filter(x=>x.status==='completed').length);
+ const profileIds=[...new Set(tx.flatMap(x=>[x.buyer_id,x.seller_id]).filter(Boolean))],productIds=[...new Set(tx.map(x=>x.product_id).filter(Boolean))];
+ const [pRows,iRows]=await Promise.all([
+  profileIds.length?db.from('profiles').select('id,display_name').in('id',profileIds):Promise.resolve({data:[],error:null}),
+  productIds.length?db.from('products').select('id,title').in('id',productIds):Promise.resolve({data:[],error:null})
+ ]);
+ const people=new Map((pRows.data||[]).map(x=>[x.id,x.display_name||'Member'])),items=new Map((iRows.data||[]).map(x=>[x.id,x.title||'Marketplace item']));
+ document.getElementById('salesActivityRows').innerHTML=transactions.error?'<tr><td colspan="5">Could not load transactions: '+escapeHtml(transactions.error.message)+'</td></tr>':tx.map(x=>'<tr><td>'+escapeHtml(items.get(x.product_id)||'Marketplace item')+'</td><td>'+escapeHtml(people.get(x.buyer_id)||String(x.buyer_id||'').slice(0,8))+'</td><td>'+escapeHtml(people.get(x.seller_id)||String(x.seller_id||'').slice(0,8))+'</td><td><span class="status-pill '+(x.status==='completed'?'status-active':'')+'">'+escapeHtml(x.status||'pending')+'</span></td><td>'+(x.created_at?new Date(x.created_at).toLocaleString('en-KE'):'—')+'</td></tr>').join('')||'<tr><td colspan="5">No marketplace transactions recorded yet.</td></tr>';
  document.getElementById('adminActivityRows').innerHTML=logs.error?'<p class="message">Activity log not available yet. Run the admin activity SQL setup.</p>':(logs.data||[]).map(x=>'<article class="activity-entry"><strong>'+escapeHtml(x.summary)+'</strong><span>'+escapeHtml(x.action.replace(/_/g,' '))+' · '+new Date(x.created_at).toLocaleString('en-KE')+'</span></article>').join('')||'<p class="message">No admin actions recorded yet.</p>';
  msg.textContent=failures.length?('Some indicators could not load: '+failures.map(x=>x.error.message).join(' · ')):'Control centre refreshed successfully.';msg.className='message '+(failures.length?'error':'success');
 }
