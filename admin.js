@@ -66,7 +66,7 @@ async function toggleProfileSuspension(id,isSuspended){
  const reason=isSuspended?null:(prompt('Reason for suspending this account (visible to admins only):')||'');
  if(!isSuspended&&!reason.trim())return;
  const user=(await db.auth.getUser()).data.user;
- const result=await db.from('profiles').update({is_suspended:!isSuspended,suspension_reason:reason,suspended_at:isSuspended?null:new Date().toISOString(),suspended_by:isSuspended?null:user.id}).eq('id',id);
+ const result=await db.rpc('admin_set_profile_suspension',{target_user_id:id,should_suspend:!isSuspended,reason:isSuspended?null:reason});
  if(result.error){alert('Could not change account status: '+result.error.message);return;}
  await loadProfileReports();
 }
