@@ -55,7 +55,7 @@ async function decideSuspensionAppeal(id,userId,status){
  const user=(await db.auth.getUser()).data.user;
  const result=await db.from('suspension_appeals').update({status,admin_response:response||null,reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq('id',id);
  if(result.error){alert('Could not save appeal decision: '+result.error.message);return;}
- await loadSuspensionAppeals();await loadControlCentre();
+ await logAdminAction('appeal_'+status,'suspension_appeal',id,'Appeal decision: '+status,{response});await loadSuspensionAppeals();await loadStudents();await loadControlCentre();
 }
 document.getElementById('refreshAppealsButton').addEventListener('click',loadSuspensionAppeals);
 document.getElementById('appealCases').addEventListener('click',event=>{const b=event.target.closest('[data-appeal-action]');if(!b)return;b.disabled=true;decideSuspensionAppeal(b.dataset.appealId,b.dataset.userId,b.dataset.appealAction);});
