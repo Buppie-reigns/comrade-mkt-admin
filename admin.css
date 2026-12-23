@@ -37,3 +37,20 @@ body[data-theme="dark"] .status-sold{background:#4a3c20;color:#f5d994}
 body[data-theme="dark"] .status-removed,body[data-theme="dark"] .button-remove{background:#4b2928;color:#ffc8c5}
 body[data-theme="dark"] .secure-label{background:#234a34;color:#c9f0d5}
 @media(max-width:520px){.theme-toggle{padding:8px}.theme-toggle-label{display:none}}
+
+/* Listing photo previews and full-size gallery in CEO moderation */
+.listing-image-button{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:4px 8px 4px 4px;background:#f6faf7;color:var(--green);font:700 10px 'DM Sans';cursor:pointer}
+.listing-image-button img{width:48px;height:42px;object-fit:cover;border-radius:6px;display:block}
+.listing-no-image{font-size:10px;color:var(--muted)}
+.listing-image-dialog{width:min(900px,calc(100% - 28px));max-width:900px;max-height:min(85dvh,800px);padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--cream);color:var(--ink)}
+.listing-image-dialog::backdrop{background:rgba(0,0,0,.68)}
+.listing-image-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:18px}
+.listing-image-dialog-head strong,.listing-image-dialog-head span{display:block}
+.listing-image-dialog-head span{font-size:11px;color:var(--muted);margin-top:4px}
+.listing-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;overflow:auto;max-height:calc(85dvh - 100px)}
+.listing-image-gallery figure{margin:0;min-width:0}
+.listing-image-gallery img{display:block;width:100%;height:220px;object-fit:contain;background:#e9eee9;border-radius:10px}
+.listing-image-gallery figcaption{font-size:10px;color:var(--muted);margin-top:6px}
+body[data-theme="dark"] .listing-image-button{background:#202e26;color:#b9ebce;border-color:#45584b}
+body[data-theme="dark"] .listing-image-gallery img{background:#202e26}
+@media(max-width:600px){.listing-image-dialog{padding:14px}.listing-image-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.listing-image-gallery img{height:150px}}
