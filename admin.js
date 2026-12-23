@@ -133,13 +133,22 @@ document.getElementById('reportCases').addEventListener('click',event=>{
 });
 
 async function loadStudents(){
- const button=document.getElementById('loadStudentsButton'),message=document.getElementById('studentMessage'),rows=document.getElementById('studentRows');
- button.disabled=true;message.textContent='Loading student profiles…';message.className='message';
- const {data,error}=await db.from('profiles').select('id,display_name,created_at,is_suspended').order('created_at',{ascending:false}).limit(500);
- button.disabled=false;
- if(error){message.textContent='Could not load student profiles: '+error.message;message.className='message error';return;}
- studentProfiles=data||[];renderStudents();
- message.textContent='Loaded '+studentProfiles.length+' student profiles (maximum 500).';message.className='message success';
+ const button=document.getElementById('loadStudentsButton'),message=document.getElementById('studentMessage');
+ button.disabled=true;message.textContent='Loading all student profiles…';message.className='message';
+ const pageSize=500;let allStudents=[],from=0;
+ try{
+  while(true){
+   const {data,error}=await db.from('profiles').select('id,display_name,created_at,is_suspended').order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,from+pageSize-1);
+   if(error)throw error;
+   const page=data||[];allStudents=allStudents.concat(page);
+   if(page.length<pageSize)break;
+   from+=pageSize;
+  }
+  studentProfiles=allStudents;renderStudents();
+  message.textContent='Loaded all '+studentProfiles.length.toLocaleString('en-KE')+' student profiles.';message.className='message success';
+ }catch(error){
+  message.textContent='Could not load all student profiles: '+error.message;message.className='message error';
+ }finally{button.disabled=false;}
 }
 function renderStudents(){
  const term=document.getElementById('studentSearch').value.trim().toLowerCase();
