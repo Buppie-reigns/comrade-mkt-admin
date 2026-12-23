@@ -210,8 +210,29 @@ async function viewStudentActivity(id){
 document.getElementById('loadStudentsButton').addEventListener('click',loadStudents);
 document.getElementById('studentSearch').addEventListener('input',renderStudents);
 document.getElementById('studentRows').addEventListener('click',event=>{const button=event.target.closest('[data-student-id]');if(button)viewStudentActivity(button.dataset.studentId);});
-async function handleSession(session){if(!session?.user){showLogin();return;}try{await verifyAdmin(session.user);showDashboard(session.user);await loadDashboardData();await loadProfileReports();await loadSuspensionAppeals();await loadStudents();await loadControlCentre();}catch(e){await db.auth.signOut();showLogin(e.message,true);}}
-loginForm.addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('loginSubmit'),f=new FormData(loginForm);b.disabled=true;b.textContent='Verifying…';loginMessage.textContent='';const {data,error}=await db.auth.signInWithPassword({email:String(f.get('email')).trim(),password:String(f.get('password'))});b.disabled=false;b.textContent='Sign in securely';if(error){showLogin(error.message,true);return;}await handleSession(data.session);});
+async function handleSession(session){
+ if(!session?.user){showLogin();return;}
+ try{await verifyAdmin(session.user);}
+ catch(e){await db.auth.signOut();showLogin(e.message,true);return;}
+ // A dashboard data request must never sign the CEO out. Authentication and
+ // dashboard loading are separate so a temporary table/query issue cannot block access.
+ showDashboard(session.user);
+ const tasks=[loadDashboardData,loadProfileReports,loadSuspensionAppeals,loadStudents,loadControlCentre];
+ const results=await Promise.allSettled(tasks.map(task=>Promise.resolve().then(task)));
+ const failed=results.filter(result=>result.status==='rejected');
+ if(failed.length)console.error('Some admin dashboard sections failed to load:',failed.map(result=>result.reason));
+}
+loginForm.addEventListener('submit',async e=>{
+ e.preventDefault();
+ const button=document.getElementById('loginSubmit'),form=new FormData(loginForm);
+ button.disabled=true;button.textContent='Verifying…';loginMessage.textContent='';
+ try{
+  const {data,error}=await db.auth.signInWithPassword({email:String(form.get('email')).trim(),password:String(form.get('password'))});
+  if(error){showLogin(error.message,true);return;}
+  await handleSession(data.session);
+ }catch(error){showLogin('Sign-in could not be completed: '+(error?.message||'Please try again.'),true);}
+ finally{button.disabled=false;button.textContent='Sign in securely';}
+});
 logoutButton.addEventListener('click',async()=>{await db.auth.signOut();showLogin('You have signed out.');});
 document.getElementById('refreshButton').addEventListener('click',loadDashboardData);
 listingRows.addEventListener('click',event=>{
