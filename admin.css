@@ -38,3 +38,5 @@ body[data-theme="dark"] .status-removed,body[data-theme="dark"] .button-remove{b
 body[data-theme="dark"] .secure-label{background:#234a34;color:#c9f0d5}
 @media(max-width:520px){.theme-toggle{padding:8px}.theme-toggle-label{display:none}}
 
+
+.button-clear-desk{background:#edf1ee;color:#53645a;border:1px solid var(--line)}body[data-theme="dark"] .button-clear-desk{background:#303d35;color:#dbe7df;border-color:#45584b}#reportCases>.button,#appealCases>.button{margin:0 0 12px}
