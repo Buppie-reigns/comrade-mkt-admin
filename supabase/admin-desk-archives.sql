@@ -8,6 +8,10 @@ create table if not exists public.admin_desk_archives (
  unique (admin_id,item_type,item_id)
 );
 alter table public.admin_desk_archives enable row level security;
+
+-- Supabase does not automatically grant table privileges to authenticated users.
+-- RLS policies still restrict these permissions to the signed-in CEO/admin's own rows.
+grant select, insert, delete on table public.admin_desk_archives to authenticated;
 drop policy if exists "Admins read own desk archives" on public.admin_desk_archives;
 create policy "Admins read own desk archives" on public.admin_desk_archives for select to authenticated
 using (admin_id=auth.uid() and exists(select 1 from public.admin_users a where a.id=auth.uid()));
